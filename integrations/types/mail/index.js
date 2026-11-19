@@ -154,12 +154,13 @@ async function open(cfg = {}) {
       } finally { lock.release(); }
     },
     /** Move messages to a folder (archive/file). Explicit, never implicit. */
-    async move({ mailbox = 'INBOX', uids = [], to } = {}) {
+    async move({ mailbox = 'INBOX', uids = [], to, chunkSize = 40, passes = 3 } = {}) {
       if (!to) throw new Error('mail integration: destination folder required');
-      if (!uids.length) return { moved: 0 };
+      const want = normaliseUids(uids);
+      if (!want.length) return { requested: 0, moved: 0, remaining: [] };
       const c = await imap();
       const lock = await c.getMailboxLock(mailbox);
-      try { await c.messageMove(uids.join(','), to, { uid: true }); return { moved: uids.length }; }
+      try { return await moveVerified(c, { uids: want, to, chunkSize, passes }); }
       finally { lock.release(); }
     },
     /** Send. Threads when inReplyTo/references are supplied; appends to Sent so it shows in a client. */
@@ -186,4 +187,38 @@ async function probe(cfg = {}) {
   finally { await h.close(); }
 }
 
-module.exports = { open, probe, kind: 'tools', lifecycle: 'passive' };
+
+function normaliseUids(uids) {
+  return [...new Set((uids || []).map(Number).filter((n) => Number.isFinite(n) && n > 0))];
+}
+
+/**
+ * Move uids and report what the SERVER actually did.
+ *
+ * Two failures this exists for, both observed moving 369 uids on Gmail:
+ *   1. one very long UID command moves only PART of the set and still reports success, and
+ *   2. the old implementation returned `uids.length`, so it claimed 369 moved while 100 were
+ *      still sitting in the INBOX. `moved` was a statement of intent, not of outcome.
+ * So: chunk the work, then ask the server which of the requested uids are still in the source
+ * mailbox, and derive `moved` from that. Stragglers get retried up to `passes` times.
+ */
+async function moveVerified(client, { uids, to, chunkSize = 40, passes = 3 }) {
+  const want = normaliseUids(uids);
+  if (!want.length) return { requested: 0, moved: 0, remaining: [] };
+  const size = Math.max(1, chunkSize);
+  const maxPasses = Math.max(1, passes);
+  let remaining = want;
+  for (let pass = 0; pass < maxPasses && remaining.length; pass++) {
+    for (let i = 0; i < remaining.length; i += size) {
+      const chunk = remaining.slice(i, i + size);
+      try { await client.messageMove(chunk.join(','), to, { uid: true }); }
+      catch (e) { if (pass === maxPasses - 1) throw e; }
+    }
+    const found = await client.search({ uid: remaining.join(',') }, { uid: true });
+    const still = new Set((found || []).map(Number));
+    remaining = remaining.filter((u) => still.has(u));
+  }
+  return { requested: want.length, moved: want.length - remaining.length, remaining };
+}
+
+module.exports = { open, probe, kind: 'tools', lifecycle: 'passive', moveVerified, normaliseUids };
