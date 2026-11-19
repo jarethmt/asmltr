@@ -125,6 +125,15 @@ async function open(cfg = {}) {
           messageId: p.messageId || null,
           inReplyTo: p.inReplyTo || null,
           references: p.references || null,
+          // Full header map. List-Unsubscribe / List-Unsubscribe-Post (RFC 8058) live here and
+          // nowhere else for senders who hide the link behind a tracking redirect in the body.
+          headers: (() => {
+            const out = {};
+            if (p.headers && typeof p.headers.forEach === 'function') {
+              p.headers.forEach((v, k) => { out[String(k).toLowerCase()] = typeof v === 'string' ? v : JSON.stringify(v); });
+            }
+            return out;
+          })(),
           text: p.text || '', html: p.html || null,
           attachments: (p.attachments || []).map((a) => ({ filename: a.filename, type: a.contentType, size: a.size })),
         };
