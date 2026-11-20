@@ -173,8 +173,20 @@ async function open(cfg = {}) {
       if (inReplyTo) msg.inReplyTo = inReplyTo;
       if (references) msg.references = references;
       const info = await t.sendMail(msg);
-      if (appendToSent && info && info.message === undefined) { /* nodemailer gives no raw by default */ }
-      return { messageId: info.messageId, accepted: info.accepted, rejected: info.rejected };
+      // Gmail copies SMTP submissions into Sent Mail server-side; Dovecot/mailcow does NOT -- that is
+      // normally the client's job. Without this append, every message sent through here is invisible
+      // in the owner's own Sent folder, so they have no record of what went out in their name.
+      let appended = false, appendError = null;
+      if (appendToSent) {
+        try {
+          const MailComposer = require('nodemailer/lib/mail-composer');
+          const raw = await new MailComposer({ ...msg, messageId: info.messageId }).compile().build();
+          const c = await imap();
+          await c.append(appendToSent, raw, ['\\Seen']);
+          appended = true;
+        } catch (e) { appendError = e.message; }
+      }
+      return { messageId: info.messageId, accepted: info.accepted, rejected: info.rejected, appendedToSent: appended, appendError };
     },
     async close() { try { if (client && client.usable) await client.logout(); } catch (_) {} client = null; },
   };
