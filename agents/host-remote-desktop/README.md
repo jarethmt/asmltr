@@ -16,6 +16,22 @@ through `syscall`, so it cross-compiles cleanly from Linux/macOS to a lone Windo
 
 ---
 
+## Provisioning a host (do this instead of the manual steps below)
+
+```bash
+asmltr device add "<name>" --kind workstation --platform windows --owner <principal_id>
+asmltr device rd-install <device_id> --ssh <user@host> --console-user '<DOMAIN\\user>' \
+  --broker https://<broker>
+```
+
+`rd-install` wraps [`scripts/provision-windows.sh`](scripts/provision-windows.sh), which builds,
+delivers, configures, schedules, enrolls and then **verifies against the broker**. Read the header of
+that script before changing any step — each one encodes a failure that has already cost hours
+(short-lived enrollment codes, the device id masquerading as the code, PowerShell's UTF-8 BOM, and
+Session 0 having no real desktop to capture).
+
+The sections below document the moving parts the provisioner drives.
+
 ## Build
 
 Requires Go **1.24+** (Pion v4 requirement).

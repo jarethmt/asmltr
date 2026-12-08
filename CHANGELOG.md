@@ -25,6 +25,16 @@ channel tracks `origin/main`. See [docs/UPDATER-DESIGN.md](docs/UPDATER-DESIGN.m
   barge into a call either. New settings: hold-instead-of-interrupt, respect-DND, wait-out-navigation,
   a live gate readout, and a **Test held badge** button.
 
+- **`asmltr device rd-install` provisions a Windows host for remote desktop in one command**
+  — cross-compiles the agent (using a container when no Go toolchain is present), delivers it with
+  ffmpeg, writes a BOM-less config, registers an interactive scheduled task as the *console* user,
+  enrolls the `rd` transport, and verifies against the broker rather than trusting an exit code.
+  The recipe and the reasoning behind each step live in
+  `agents/host-remote-desktop/scripts/provision-windows.sh`; doing it by hand reliably produces four
+  separate false starts — an expired enrollment code (it is short-lived, so it must be issued last),
+  the device id parsed as the code, a UTF-8 BOM that Go's json refuses, and a Session-0 capture
+  failure from running as the SSH account instead of the console account.
+
 - **Integrations are now the home for outward-facing capability**, defined as an *optional,
   per-install capability the agent reaches outward to use* — see
   [docs/INTEGRATIONS.md](docs/INTEGRATIONS.md). Plugin types load from two trees under one contract:

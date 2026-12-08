@@ -856,6 +856,51 @@ async function cmdDevice(argv, f) {
     console.log(A.dim(`    host-remote-desktop.exe -broker <broker-url> -enroll ${c.code}`));
     return;
   }
+  // asmltr device rd-install <device_id> --ssh <user@host> --console-user <DOMAIN\\user>
+  //
+  // The remote-desktop counterpart to `provision`: `provision` puts a host on the MESH,
+  // this puts the screen-capture agent on a Windows host and enrolls its `rd` transport.
+  // They are separate because remote desktop deliberately does NOT ride the mesh — media
+  // hole-punches peer-to-peer (docs/REMOTE-DESKTOP.md), so a host can have one without
+  // the other.
+  //
+  // Everything it does, and WHY each step is shaped the way it is, lives in
+  // agents/host-remote-desktop/scripts/provision-windows.sh. That file is the authority;
+  // this verb only resolves defaults and shells out, so the recipe has one home. Doing it
+  // by hand is what produced four separate false starts (an expired code, a device id
+  // parsed as the code, a BOM'd config Go refused, and a Session-0 capture failure).
+  if (verb === 'rd-install') {
+    const id = rest[1];
+    if (!id || !f.ssh || !f['console-user']) {
+      console.log(A.red('usage: asmltr device rd-install <device_id> --ssh <user@host> --console-user <DOMAIN\\user> [--broker <url>]'));
+      console.log(A.dim('       [--capture gdigrab|ddagrab] [--fps 30] [--bitrate 8M] [--audio-device "<dshow name>"]'));
+      console.log(A.dim('  --console-user is the account LOGGED IN AT THE SCREEN, which is usually NOT the'));
+      console.log(A.dim('  --ssh account: capture only works in the interactive console session.'));
+      return;
+    }
+    const broker = f.broker || process.env.ASMLTR_RD_BROKER || '';
+    if (!broker) return console.log(A.red('no broker URL — pass --broker or set ASMLTR_RD_BROKER'));
+    // Local requires: cmdDevice does not inherit the path/fs bindings that other
+    // command functions declare for themselves.
+    const path = require('path');
+    const fs = require('fs');
+    const script = path.join(__dirname, '..', 'agents', 'host-remote-desktop', 'scripts', 'provision-windows.sh');
+    if (!fs.existsSync(script)) return console.log(A.red('provisioner missing: ' + script));
+    const args = ['--device', id, '--ssh', f.ssh, '--console-user', f['console-user'], '--broker', broker];
+    for (const k of ['capture', 'fps', 'bitrate', 'audio-device', 'app-dir', 'task']) {
+      if (f[k]) args.push('--' + k, String(f[k]));
+    }
+    if (bool('no-build')) args.push('--no-build');
+    const r = spawnSync(script, args, { stdio: 'inherit', timeout: 1800000 });
+    if (r.status !== 0) {
+      console.log(A.red('\u2717 rd-install failed — the device row and token survive, so it is re-runnable'));
+      return;
+    }
+    console.log(A.dim('\n  grants are separate: asmltr device grant <principal_id> ' + id + ' view'));
+    console.log(A.dim('                       asmltr device grant <principal_id> ' + id + ' control'));
+    return;
+  }
+
   // asmltr device provision <name> --ssh <user@host> — the SSH counterpart to the Portal
   // dongle's USB-HID bridge. Identical orchestration (POST /v2/portal/enroll: Fleet row +
   // ssh/rd transports at <slug>-*.mesh + mesh site/resource + one-time token); the only
