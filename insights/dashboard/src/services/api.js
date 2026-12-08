@@ -570,6 +570,8 @@ export const stt = {
 export const devices = {
   list: () => getCore('/v2/devices'),
   get: (id) => getCore(`/v2/devices/${encodeURIComponent(id)}`),
+  // Resolves only for a principal holding `view`; the URL it returns is MESH-ONLY.
+  screenUrl: (id) => getCore(`/v2/devices/${encodeURIComponent(id)}/screen-url`),
   create: (body) => postCore('/v2/devices', body),
   addTransport: (id, body) => postCore(`/v2/devices/${encodeURIComponent(id)}/transports`, body),
   update: (id, body) => reqCore('PATCH', `/v2/devices/${encodeURIComponent(id)}`, body),

@@ -10,6 +10,22 @@ channel tracks `origin/main`. See [docs/UPDATER-DESIGN.md](docs/UPDATER-DESIGN.m
 
 ### Added
 
+- **Remote desktop is mesh-only, with system audio, and provisioned in one command.** The agent
+  serves the player page, the H.264 video and the AAC audio itself on `127.0.0.1`, published as a
+  Pangolin **site resource** — never a public hostname. A viewer must be on the Pangolin network,
+  which is policy rather than a limitation: it is also why the agent serves the page (the mesh
+  resource has to be the page's own origin, or an HTTPS dashboard fetching `http://<alias>.mesh`
+  is blocked as mixed content and the host credential would have to be handed to a proxy).
+  System audio is captured natively through **WASAPI loopback** inside the agent, because ffmpeg
+  has no loopback input on Windows and this laptop had zero dshow audio devices with both
+  `Stereo Mix` endpoints NOT-PRESENT — so nothing is installed on the host. A loopback client
+  receives no packets while nothing is playing, so the capture loop pads real silence on a clock;
+  without that the muxer stalls waiting to interleave and the *video* freezes too.
+  `asmltr device rd-install` now also publishes the mesh resource and records the address, and
+  `asmltr device transport` sets how a device is reached.
+
+
+
 - **Remote desktop now streams over HTTP behind a Pangolin resource, and WebRTC is gone.** The
   agent serves fragmented MP4 on `127.0.0.1` (`/stream.mp4`, `/input`, `/health`) and Pangolin
   proxies it, so a viewer needs no VPN and there is no ICE, STUN, TURN or NAT traversal left to

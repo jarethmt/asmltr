@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
@@ -8,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"os/exec"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -23,13 +25,20 @@ import (
 // nothing can reach it inbound, and the Windows olm client is a singleton already committed to a
 // different mesh.
 //
-// Pangolin's actual model is "sites expose resources, clients consume them" — and a resource with a
-// public hostname is reachable from anywhere with no VPN on the viewer at all. So the agent stops
-// trying to be a peer and becomes a plain origin server on localhost; Pangolin owns transport, TLS
-// and auth. There is no ICE, no STUN, no TURN and no NAT traversal left to fail.
+// Pangolin's actual model is "sites expose resources, clients consume them". So the agent stops
+// trying to be a peer and becomes a plain origin server on localhost, published as a MESH SITE
+// RESOURCE. There is no ICE, no STUN, no TURN and no NAT traversal left to fail.
+//
+// MESH-ONLY, BY POLICY. Fleet remote desktop is never published on a public hostname: a viewer
+// must be on the Pangolin network to reach it, full stop. That is why there is no asmltr edge
+// proxy for the stream, and why the agent serves the player page itself (see player.go) — the
+// mesh resource has to be the page's own origin, or an HTTPS page fetching http://<alias>.mesh
+// would be blocked as mixed content.
 //
 // The cost is one relay hop instead of a direct path. For a remote desktop that is the right trade:
 // it is the difference between "works every time" and "works if your router hairpins".
+
+const sessionCookie = "asmltr_rd"
 
 const (
 	boxHeaderLen  = 8
@@ -53,12 +62,13 @@ type Streamer struct {
 	cfg        Config
 	ffmpegPath string
 
-	mu       sync.Mutex
-	viewers  map[*viewer]struct{}
-	initSeg  []byte // ftyp+moov: MSE cannot decode a fragment without it, so late joiners get it first
-	cmd      *exec.Cmd
-	stopping bool
-	gen      int64 // increments per ffmpeg run, so a stale reader cannot clobber a newer one
+	mu          sync.Mutex
+	viewers     map[*viewer]struct{}
+	initSeg     []byte // ftyp+moov: MSE cannot decode a fragment without it, so late joiners get it first
+	cmd         *exec.Cmd
+	audioCancel context.CancelFunc
+	stopping    bool
+	gen         int64 // increments per ffmpeg run, so a stale reader cannot clobber a newer one
 }
 
 func NewStreamer(cfg Config, ffmpegPath string) *Streamer {
@@ -127,6 +137,18 @@ func (s *Streamer) start() error {
 		s.mu.Unlock()
 		return err
 	}
+	// With audio on, ffmpeg's SECOND input is raw PCM on stdin, fed by the WASAPI loopback
+	// capture. The capture is tied to the ffmpeg process lifetime: it starts with the encoder
+	// and is cancelled when the last viewer leaves, so a laptop with nobody watching is neither
+	// encoding video nor holding an audio endpoint open.
+	var audioIn io.WriteCloser
+	if s.cfg.Audio {
+		audioIn, err = cmd.StdinPipe()
+		if err != nil {
+			s.mu.Unlock()
+			return err
+		}
+	}
 	stderr, err := cmd.StderrPipe()
 	if err != nil {
 		s.mu.Unlock()
@@ -140,7 +162,23 @@ func (s *Streamer) start() error {
 	s.initSeg = nil
 	s.gen++
 	gen := s.gen
+	if s.audioCancel != nil {
+		s.audioCancel()
+	}
+	var actx context.Context
+	actx, s.audioCancel = context.WithCancel(context.Background())
 	s.mu.Unlock()
+
+	if audioIn != nil {
+		go func() {
+			if err := captureSystemAudio(actx, audioIn); err != nil {
+				// Audio failing must NOT take the session down — a silent desktop is far
+				// better than no desktop. ffmpeg keeps muxing video; the audio track simply
+				// stops being fed and the silence padding stops with it.
+				logf("audio: capture stopped: %v", err)
+			}
+		}()
+	}
 
 	// ffmpeg's stderr is the only place capture failures surface (a denied desktop, a missing
 	// monitor). Losing it is how "connected but no video" stayed mysterious for so long.
@@ -165,7 +203,12 @@ func (s *Streamer) stop() {
 	cmd := s.cmd
 	s.cmd = nil
 	s.initSeg = nil
+	cancel := s.audioCancel
+	s.audioCancel = nil
 	s.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
 	if cmd != nil && cmd.Process != nil {
 		logf("stream: no viewers left — stopping ffmpeg")
 		_ = cmd.Process.Kill()
@@ -288,6 +331,11 @@ func (h *HTTPServer) authed(r *http.Request) bool {
 	if t := r.URL.Query().Get("token"); t != "" {
 		return subtleEqual(t, h.cfg.Token)
 	}
+	// The player page exchanges the query token for this cookie on first load, so the
+	// credential stops appearing in the address bar, in history and in any Referer.
+	if c, err := r.Cookie(sessionCookie); err == nil && c.Value != "" {
+		return subtleEqual(c.Value, h.cfg.Token)
+	}
 	const pfx = "Bearer "
 	if a := r.Header.Get("Authorization"); len(a) > len(pfx) && a[:len(pfx)] == pfx {
 		return subtleEqual(a[len(pfx):], h.cfg.Token)
@@ -297,6 +345,49 @@ func (h *HTTPServer) authed(r *http.Request) bool {
 
 func (h *HTTPServer) Handler() http.Handler {
 	mux := http.NewServeMux()
+
+	// The viewer itself. Served from the agent so the mesh resource is the page's own origin —
+	// see player.go for why that is the only arrangement that works under the "clients must be on
+	// the Pangolin network" rule.
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/" {
+			http.NotFound(w, r)
+			return
+		}
+		// A token in the URL is accepted ONCE and immediately moved into an HttpOnly cookie,
+		// then the page is reloaded at a clean URL.
+		if t := r.URL.Query().Get("token"); t != "" {
+			if !subtleEqual(t, h.cfg.Token) {
+				http.Error(w, "unauthorized", http.StatusUnauthorized)
+				return
+			}
+			http.SetCookie(w, &http.Cookie{
+				Name: sessionCookie, Value: t, Path: "/",
+				HttpOnly: true, SameSite: http.SameSiteLaxMode, MaxAge: 12 * 3600,
+			})
+			http.Redirect(w, r, "/", http.StatusFound)
+			return
+		}
+		if !h.authed(r) {
+			http.Error(w, "unauthorized — open this host from the Fleet view", http.StatusUnauthorized)
+			return
+		}
+		name := h.cfg.Name
+		if name == "" {
+			name = h.cfg.HostID
+		}
+		// avc1.42E01E = H.264 baseline level 3.0 (what -profile:v baseline produces);
+		// mp4a.40.2 = AAC-LC. Only advertise audio when the muxer is actually writing it.
+		mime := `video/mp4; codecs="avc1.42E01E"`
+		if h.cfg.Audio {
+			mime = `video/mp4; codecs="avc1.42E01E,mp4a.40.2"`
+		}
+		page := strings.ReplaceAll(playerHTML, "__NAME__", htmlEscape(name))
+		page = strings.ReplaceAll(page, "__MIME__", mime)
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		_, _ = w.Write([]byte(page))
+	})
 
 	mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

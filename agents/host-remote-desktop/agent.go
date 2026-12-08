@@ -84,3 +84,10 @@ func subtleEqual(a, b string) bool {
 }
 
 func trimNewlines(s string) string { return strings.Trim(s, "\r\n \t") }
+
+// htmlEscape covers the only untrusted value interpolated into the player: the host's display
+// name, which an operator chose. Small, but a name is still data and the page is still HTML.
+func htmlEscape(s string) string {
+	r := strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;", "'", "&#39;")
+	return r.Replace(s)
+}

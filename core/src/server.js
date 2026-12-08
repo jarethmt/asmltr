@@ -2293,6 +2293,33 @@ app.post('/v2/devices', (req, res) => { try { res.status(201).json(deviceStore.d
 app.patch('/v2/devices/:id', (req, res) => { try { const d = deviceStore.devices.update(req.params.id, req.body || {}); return d ? res.json(d) : res.status(404).json({ error: 'not found' }); } catch (e) { res.status(400).json({ error: e.message }); } });
 app.delete('/v2/devices/:id', (req, res) => res.json({ ok: deviceStore.devices.remove(req.params.id) }));
 
+// GET /v2/devices/:id/screen-url — the viewer link for an operator who already holds `view`.
+//
+// The agent authenticates with its own device token, so opening the player means handing that
+// token to the operator's browser. That is deliberate and bounded: the token only works from
+// INSIDE the Pangolin mesh (the resource is never published publicly), and anyone holding a
+// `view` grant on the device can already watch the screen. The URL is assembled here rather
+// than in the dashboard so the credential comes from the vault and is never stored in the
+// registry or in the page bundle.
+app.get('/v2/devices/:id/screen-url', async (req, res) => {
+  try {
+    const d = deviceStore.devices.get(req.params.id);
+    if (!d) return res.status(404).json({ error: 'unknown device' });
+    const t = (d.transports || []).find((x) => x.transport === 'rd' && x.enabled && x.address);
+    if (!t) return res.status(409).json({ error: 'device has no reachable rd transport — run `asmltr device rd-install`' });
+    const vault = require('../../shared/vault');
+    const sec = await vault.getSecret(t.credential_ref);
+    const token = sec && (sec.value && sec.value.token ? sec.value.token : sec.token);
+    if (!token) return res.status(409).json({ error: 'no credential in the vault for this device' });
+    const scheme = (t.params && t.params.scheme) || 'http';
+    res.json({
+      ok: true,
+      url: `${scheme}://${t.address}/?token=${encodeURIComponent(token)}`,
+      address: t.address,
+      mesh_only: true,
+    });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
 app.post('/v2/devices/:id/transports', (req, res) => { try { res.status(201).json(deviceStore.transports.upsert(req.params.id, req.body || {})); } catch (e) { res.status(400).json({ error: e.message }); } });
 app.delete('/v2/devices/:id/transports/:transport', (req, res) => res.json({ ok: deviceStore.transports.remove(req.params.id, req.params.transport) }));
 

@@ -869,6 +869,29 @@ async function cmdDevice(argv, f) {
   // this verb only resolves defaults and shells out, so the recipe has one home. Doing it
   // by hand is what produced four separate false starts (an expired code, a device id
   // parsed as the code, a BOM'd config Go refused, and a Session-0 capture failure).
+  // asmltr device transport <device_id> <transport> [--address host:port] [--param k=v ...]
+  //
+  // Records HOW a device is reached. Deliberately never accepts a secret: the registry stores a
+  // vault key name and a hash, never a credential value (core/src/devices/store.js).
+  if (verb === 'transport') {
+    const [, id, transport] = rest;
+    if (!id || !transport) {
+      console.log(A.red('usage: asmltr device transport <device_id> <transport> [--address <host:port>] [--param k=v]'));
+      return;
+    }
+    const params = {};
+    for (const kv of [].concat(f.param || [])) {
+      const i = String(kv).indexOf('=');
+      if (i > 0) params[String(kv).slice(0, i)] = String(kv).slice(i + 1);
+    }
+    const body = { transport };
+    if (f.address) body.address = f.address;
+    if (Object.keys(params).length) body.params = params;
+    const t = await coreApi(`/v2/devices/${encodeURIComponent(id)}/transports`, 'POST', body);
+    console.log(A.grn(`\u2713 ${id} ${t.transport}`) + A.dim(` -> ${t.address || '(no address)'}`));
+    return;
+  }
+
   if (verb === 'rd-install') {
     const id = rest[1];
     if (!id || !f.ssh || !f['console-user']) {

@@ -5,6 +5,19 @@ import (
 	"strings"
 )
 
+// Audio format the agent always produces, whatever the endpoint mixes at. Declared here
+// rather than in audio_windows.go because the ffmpeg argument builder needs it on every
+// platform, including ones with no capture implementation.
+const (
+	audioSampleRate = 48000
+	audioChannels   = 2
+	audioBitsPerSmp = 16
+	audioFrameBytes = audioChannels * audioBitsPerSmp / 8
+	// How often the loop wakes to drain the endpoint and top up silence. 10ms keeps added
+	// latency below one video frame at 30fps.
+	audioTickMs = 10
+)
+
 // fmp4FFmpegArgs builds the ffmpeg command line for the Pangolin-proxied HTTP transport: one
 // process that captures the desktop and emits **fragmented MP4** on stdout, playable directly by
 // a browser through Media Source Extensions.
@@ -45,6 +58,17 @@ func fmp4FFmpegArgs(cfg Config) []string {
 			"-framerate", itoa(fps),
 			"-i", "desktop")
 	}
+	// Audio arrives on stdin as raw PCM from the WASAPI loopback capture (audio_windows.go),
+	// because ffmpeg has no loopback input of its own on Windows. Declaring the format up front
+	// is required: raw PCM carries no header for ffmpeg to probe.
+	if cfg.Audio {
+		args = append(args,
+			"-f", "s16le", "-ar", itoa(audioSampleRate), "-ac", itoa(audioChannels),
+			// NOTE: no -thread_queue_size. In current ffmpeg it is a MUXER option, and placing
+			// it before an input makes ffmpeg reject the whole input file spec
+			// ("cannot be applied to input url pipe:0").
+			"-i", "pipe:0")
+	}
 	args = append(args,
 		"-c:v", "libx264",
 		"-preset", "ultrafast",
@@ -55,8 +79,15 @@ func fmp4FFmpegArgs(cfg Config) []string {
 		"-b:v", nonEmpty(cfg.VideoBitrate, "8M"),
 		"-maxrate", nonEmpty(cfg.VideoBitrate, "8M"),
 		"-bufsize", "1M",
-		"-bf", "0",
-		"-an", // no audio track yet; without this the muxer waits on a stream that never comes
+		"-bf", "0")
+	if cfg.Audio {
+		args = append(args, "-c:a", "aac", "-b:a", nonEmpty(cfg.AudioBitrate, "96k"),
+			"-ar", itoa(audioSampleRate), "-ac", itoa(audioChannels))
+	} else {
+		// Without this the muxer waits to interleave an audio stream that never arrives.
+		args = append(args, "-an")
+	}
+	args = append(args,
 		"-f", "mp4",
 		"-movflags", "+frag_keyframe+empty_moov+default_base_moof+omit_tfhd_offset",
 		"-frag_duration", "100000", // 100ms - bounds latency by fragment, not keyframe interval

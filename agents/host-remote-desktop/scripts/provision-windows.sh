@@ -61,7 +61,8 @@ set -euo pipefail
 
 DEVICE='' SSH_TARGET='' CONSOLE_USER='' BROKER=''
 APP_DIR='C:\ProgramData\asmltr-rd'
-CAPTURE=gdigrab FPS=30 BITRATE=8M AUDIO_DEVICE='' TASK=asmltr-remote-desktop
+CAPTURE=gdigrab FPS=30 BITRATE=8M TASK=asmltr-remote-desktop
+HTTP_PORT=7682 AUDIO=1 MESH_SITE='' RESOURCE=''
 DO_BUILD=1
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
@@ -75,7 +76,10 @@ while [[ $# -gt 0 ]]; do
     --capture) CAPTURE="$2"; shift 2 ;;
     --fps) FPS="$2"; shift 2 ;;
     --bitrate) BITRATE="$2"; shift 2 ;;
-    --audio-device) AUDIO_DEVICE="$2"; shift 2 ;;
+    --http-port) HTTP_PORT="$2"; shift 2 ;;
+    --mesh-site) MESH_SITE="$2"; shift 2 ;;
+    --resource) RESOURCE="$2"; shift 2 ;;
+    --no-audio) AUDIO=0; shift ;;
     --task) TASK="$2"; shift 2 ;;
     --no-build) DO_BUILD=0; shift ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
@@ -141,7 +145,7 @@ ok "artifacts delivered"
 
 # --- 4. config (BOM-less) --------------------------------------------------------------
 say "writing config.json"
-audio_bool=false; [[ -n "$AUDIO_DEVICE" ]] && audio_bool=true
+audio_bool=false; [[ "$AUDIO" == 1 ]] && audio_bool=true
 cat > "$TMP/cfg.ps1" <<PS
 \$ProgressPreference='SilentlyContinue'; \$ErrorActionPreference='Stop'
 \$cfg = [ordered]@{
@@ -152,8 +156,8 @@ cat > "$TMP/cfg.ps1" <<PS
   video_bitrate   = '$BITRATE'
   control         = \$true
   audio           = \$$audio_bool
-  audio_device    = '$AUDIO_DEVICE'
   audio_bitrate   = '96k'
+  http_port       = $HTTP_PORT
   app_dir         = '$APP_DIR'
   ffmpeg_path     = '$APP_DIR\ffmpeg.exe'
   verbose         = \$true
@@ -165,6 +169,25 @@ if (\$b -ne 123) { throw "config.json does not start with '{' (byte \$b) — BOM
 "config-ok"
 PS
 psrun "$TMP/cfg.ps1" 60
+
+# --- 4b. publish it on the mesh -------------------------------------------------------
+# MESH-ONLY, BY POLICY: fleet remote desktop is never given a public hostname. The viewer has
+# to be on the Pangolin network, so the agent is published as a SITE RESOURCE (private TCP on
+# the mesh) and never as a public HTTP resource.
+#
+# The agent serves the player page itself, so the mesh resource is also the page's origin --
+# an HTTPS dashboard could not fetch http://<alias>.mesh without the browser blocking it as
+# mixed content. See agents/host-remote-desktop/player.go.
+site="${MESH_SITE:-$(printf '%s' "$DEVICE" | sed -E 's/-[a-f0-9]{4}$//')}"
+res="${RESOURCE:-${site}-stream}"
+say "publishing $res on the mesh (site '$site', tcp $HTTP_PORT)"
+if asmltr mesh resource "$site" "$res" --tcp "$HTTP_PORT" --to 127.0.0.1 --client "${ASMLTR_MESH_HOST_CLIENT:-eve-host}" 2>&1 | tail -2; then
+  ok "mesh resource $res.mesh -> 127.0.0.1:$HTTP_PORT"
+else
+  echo "✗ could not publish the mesh resource — the agent will run but nothing can reach it" >&2
+fi
+# Record how to reach it on the device row, so the Fleet view can link to the player.
+asmltr device transport "$DEVICE" rd --address "${res}.mesh:${HTTP_PORT}" >/dev/null 2>&1 || true
 
 # --- 5. enrollment code, issued LAST ---------------------------------------------------
 say "issuing enrollment code (short-lived — this is why it is last)"
@@ -216,11 +239,13 @@ printf '\n'
 ok "provisioned. Grants are separate: asmltr device grant <principal> $DEVICE view|control"
 cat <<EOT
 
-  audio: ffmpeg has no native WASAPI loopback, so --audio-device needs a dshow loopback
-         source. Check what the box has with:
-           $APP_DIR\\ffmpeg.exe -list_devices true -f dshow -i dummy
-         Many laptops have "Stereo Mix" only as NOT-PRESENT (not merely disabled), in which
-         case no hardware loopback exists and a virtual device must be installed.
+  audio: captured natively via WASAPI loopback inside the agent (audio_windows.go) and muxed
+         as AAC into the same fMP4 stream. No dshow device and no virtual cable is installed
+         on the host -- ffmpeg has no loopback input on Windows, which is why the agent does
+         it itself. Pass --no-audio for a video-only host.
+
+  viewer: open  http://<resource>.mesh:$HTTP_PORT/?token=<device token>  from a machine on the
+         Pangolin network. The token is swapped for an HttpOnly cookie on first load.
 
   UNINSTALL on the target:
     Unregister-ScheduledTask -TaskName '$TASK' -Confirm:\$false

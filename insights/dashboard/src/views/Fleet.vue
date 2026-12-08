@@ -9,7 +9,6 @@
 import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import PageHeader from '@/components/PageHeader.vue'
 import Spinner from '@/components/Spinner.vue'
-import RemoteScreen from '@/components/RemoteScreen.vue'
 import RemoteTerminal from '@/components/RemoteTerminal.vue'
 import { devices as api, rd } from '@/services/api'
 
@@ -26,13 +25,28 @@ const castTargets = ref([])
 // The live screen panel. `control:false` is the WATCH case — joining a host someone else, usually
 // the agent, is already driving. The host serves each viewer its own peer connection, so watching
 // never interrupts the driver.
-const viewing = ref(null)   // { hostId, name, control }
 let timer = null
 
-function openScreen(d, control) { viewing.value = { hostId: d.id, name: d.name, control: !!control } }
+// The in-page WebRTC viewer is gone: remote desktop is now an HTTP stream served BY the agent
+// and published as a MESH-ONLY Pangolin resource, so the player has to be opened at its own
+// origin (see agents/host-remote-desktop/player.go). This asks core for the link — which only
+// resolves for a principal holding `view` — and opens it. It will only load on a machine that
+// is on the Pangolin network; that is the policy, not a limitation to work around.
+async function openScreen(d) {
+  try {
+    const r = await api.screenUrl(d.id)
+    if (!r || !r.url) throw new Error(r && r.error ? r.error : 'no viewer URL')
+    window.open(r.url, '_blank', 'noopener')
+  } catch (e) {
+    // Surface it in the page's existing error slot rather than swallowing it —
+    // "nothing happened when I clicked" is the worst possible failure here.
+    error.value = `Could not open ${d.name || d.id}: ${(e && e.message) || e}`
+  }
+}
 function watchSession(s) {
   const d = devices.value.find((x) => x.id === s.device_id)
-  viewing.value = { hostId: s.device_id, name: (d && d.name) || s.device_id, control: false }
+  // Same destination as the Screen button: the player lives on the agent, on the mesh.
+  openScreen({ id: s.device_id, name: (d && d.name) || s.device_id })
 }
 function canReachScreen(d) { return isOnline(d) && d.transports.some((t) => t.transport === 'rd' && t.enabled) }
 function canShell(d) { return d.transports.some((t) => t.transport === 'ssh' && t.enabled) }
@@ -226,14 +240,6 @@ onBeforeUnmount(() => { if (timer) clearInterval(timer) })
       />
     </div>
 
-    <div v-if="viewing" class="mb-4">
-      <RemoteScreen
-        :key="viewing.hostId + ':' + viewing.control"
-        :host-id="viewing.hostId" :host-name="viewing.name" :want-control="viewing.control"
-        @closed="viewing = null"
-      />
-    </div>
-
     <p v-if="notice" class="glass mb-3 px-4 py-2 text-[13px] text-violet-200">{{ notice }}</p>
     <p v-if="error" class="mb-3 rounded-lg border border-rose-500/30 bg-rose-500/10 px-4 py-2 text-[13px] text-rose-300">{{ error }}</p>
 
@@ -301,8 +307,9 @@ onBeforeUnmount(() => { if (timer) clearInterval(timer) })
             <button class="glass glass-hover px-2.5 py-1 text-xs text-slate-300" @click="toggleAccess(d.id)">
               {{ expanded === d.id ? 'Hide access' : 'Access' }}
             </button>
-            <button class="glass glass-hover px-2.5 py-1 text-xs text-slate-300 disabled:opacity-40" :disabled="!canReachScreen(d)" @click="openScreen(d, false)">View</button>
-            <button class="glass glass-hover px-2.5 py-1 text-xs text-violet-300 disabled:opacity-40" :disabled="!canReachScreen(d)" @click="openScreen(d, true)">Control</button>
+            <button class="glass glass-hover px-2.5 py-1 text-xs text-violet-300 disabled:opacity-40"
+              :disabled="!canReachScreen(d)" :title="'Opens the player on the mesh — requires this machine to be on the Pangolin network'"
+              @click="openScreen(d)">Screen</button>
             <button class="glass glass-hover px-2.5 py-1 text-xs text-emerald-300 disabled:opacity-40" :disabled="!canShell(d) || busy === 'shell:' + d.id" @click="openShell(d)">Shell</button>
             <button class="glass glass-hover px-2.5 py-1 text-xs text-slate-300 disabled:opacity-40" :disabled="busy === 'enroll:' + d.id" @click="enroll(d)">Enroll</button>
             <button class="glass glass-hover px-2.5 py-1 text-xs text-slate-300 disabled:opacity-40" :disabled="!isOnline(d) || busy === 'cast:' + d.id" @click="cast(d)">Cast</button>

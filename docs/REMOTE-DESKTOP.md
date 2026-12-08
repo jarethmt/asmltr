@@ -21,11 +21,20 @@ only deployment that mattered:
   and nothing can reach it inbound, and the Windows `olm` client is a hard singleton already
   committed to a different mesh.
 
-Pangolin's model is **sites expose resources, clients consume them** — and a resource with a public
-hostname is reachable from anywhere with **no VPN on the viewer at all**, including on cellular. So
-the agent stopped trying to be a peer and became a plain origin server on `127.0.0.1`; Pangolin owns
-transport, TLS and authentication. There is no ICE, no STUN, no TURN and no NAT traversal left to
-fail, and the whole class of problem is deleted rather than worked around.
+Pangolin's model is **sites expose resources, clients consume them**. So the agent stopped trying to
+be a peer and became a plain origin server on `127.0.0.1`, published as a **mesh site resource**.
+There is no ICE, no STUN, no TURN and no NAT traversal left to fail, and the whole class of problem
+is deleted rather than worked around.
+
+**Mesh-only, by policy.** Fleet remote desktop is NEVER published on a public hostname. A viewer must
+be on the Pangolin network to reach it, full stop. Two consequences follow, and both are load-bearing:
+
+- There is no asmltr edge proxy for the stream. Publishing it publicly would be the easy path and it
+  is deliberately not taken.
+- The agent serves the **player page itself**. The mesh resource therefore *is* the page's origin —
+  an HTTPS dashboard fetching `http://<alias>.mesh:7682` would be blocked as mixed content, and
+  proxying it would mean handing the host credential to the edge. The Fleet view links to the mesh
+  URL instead of embedding a player.
 
 The cost is one relay hop instead of a direct path. For a remote desktop that is the right trade: it
 is the difference between "works every time" and "works if your router hairpins".

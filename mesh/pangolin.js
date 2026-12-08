@@ -94,14 +94,27 @@ class PangolinClient {
    * like `yoga-ssh.mesh`. `destination` is the target as seen FROM the site (e.g. 127.0.0.1 for a
    * service on the site node itself). Ports via tcp/udp range strings ('22', '3000-3010', '*').
    */
-  async addSiteResource(orgId, { name, alias, siteId, destination = '127.0.0.1', tcp, udp, clientIds = [], enabled = true }) {
+  async addSiteResource(orgId, { name, alias, siteId, destination = '127.0.0.1', tcp, udp, clientIds = [], roleIds = [1], enabled = true }) {
     if (!alias) throw new Error('addSiteResource: alias is required (empty alias = resource never routes)');
+    // roleIds defaults to [1] (Admin) because a USER-BOUND client cannot be granted per-client.
+    // A phone enrolled through the Pangolin app's device-auth flow belongs to a user, and
+    // `POST /site-resource/:id/clients/add` refuses it with "Cannot add clients that are
+    // associated with a user" - such clients inherit access from roleSiteResources instead.
+    // This used to send roleIds: [] , so every resource the mesh tooling created was invisible to
+    // app-enrolled devices while looking correctly configured. Note the asymmetry: roles CAN be
+    // set at creation, but `POST /site-resource/:id/roles` later rejects Admin with "Admin role
+    // cannot be assigned to site resources" - so it has to be right the first time, or the
+    // resource must be deleted and recreated.
     const body = {
       name, alias, mode: 'host', siteId, destination,
       tcpPortRangeString: tcp || undefined,
       udpPortRangeString: udp || undefined,
-      clientIds, userIds: [], roleIds: [], enabled,
+      clientIds, userIds: [], roleIds,
     };
+    // NOTE: `enabled` is deliberately NOT sent. Pangolin's create schema rejects unknown keys
+    // outright ("Validation error: Unrecognized key: \"enabled\"") and the server defaults a new
+    // site resource to enabled anyway. Toggling it later is a separate update call.
+    void enabled;
     return this.req('PUT', `/org/${orgId}/site-resource`, body);
   }
   async grantClientToResource(siteResourceId, clientId) {
