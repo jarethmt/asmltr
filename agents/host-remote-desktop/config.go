@@ -36,6 +36,10 @@ type Config struct {
 	AppDir     string `json:"app_dir"`     // working/drop dir (ffmpeg extracted here); default: dir of the exe
 	FFmpegPath string `json:"ffmpeg_path"` // explicit ffmpeg path; empty = auto (embedded → app dir → PATH)
 
+	// ICE candidate hygiene (see ice.go for why these exist)
+	ICEInterfaceDeny  string `json:"ice_interface_deny"`   // regex of interface NAMES to skip; empty = built-in virtual-adapter list
+	ICEAllowLinkLocal bool   `json:"ice_allow_link_local"` // keep 169.254/fe80 candidates (only for a deliberate same-segment setup)
+
 	// Misc
 	Verbose bool `json:"verbose"`
 }

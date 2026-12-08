@@ -25,6 +25,22 @@ channel tracks `origin/main`. See [docs/UPDATER-DESIGN.md](docs/UPDATER-DESIGN.m
   barge into a call either. New settings: hold-instead-of-interrupt, respect-DND, wait-out-navigation,
   a live gate readout, and a **Test held badge** button.
 
+- **Remote-desktop sessions could not connect on a machine with virtual or idle network
+  adapters.** The host agent handed Pion every interface it had — on a real laptop that was the
+  Wi-Fi NIC plus a WSL/Hyper-V bridge, a mesh adapter and four 169.254 link-local addresses from
+  idle pseudo-adapters. Host candidates outrank reflexive ones, so the unreachable link-local
+  pairs were checked *first* and the working pair could still be pending when ICE's 30s failure
+  timer fired: signaling healthy, `connecting` for thirty seconds, then `failed`. The agent now
+  installs a Pion `SettingEngine` that filters virtual adapters by name and link-local addresses
+  by range (both overridable via `ice_interface_deny` / `ice_allow_link_local`), and disables
+  mDNS candidates explicitly — an obfuscated `.local` candidate cannot be resolved by a peer on
+  another network, so it is strictly worse than no candidate. Local candidates and the selected
+  pair are now logged; diagnosing this needed a guess precisely because neither was.
+- **Provisioning installs its own firewall rules** instead of relying on the interactive Windows
+  prompt. The agent dials out for signaling but must *receive* UDP for ICE, which is what raised
+  the prompt; two program-scoped inbound allows (UDP and TCP) are created on all profiles, so
+  changing network location does not silently break it.
+
 - **`asmltr device rd-install` provisions a Windows host for remote desktop in one command**
   — cross-compiles the agent (using a container when no Go toolchain is present), delivers it with
   ffmpeg, writes a BOM-less config, registers an interactive scheduled task as the *console* user,

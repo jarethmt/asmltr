@@ -61,7 +61,11 @@ func NewAgent(cfg Config) (*Agent, error) {
 	if err := m.RegisterDefaultCodecs(); err != nil {
 		return nil, fmt.Errorf("register codecs: %w", err)
 	}
-	api := webrtc.NewAPI(webrtc.WithMediaEngine(m))
+	// The SettingEngine is what keeps junk interfaces out of the candidate list; without
+	// it a laptop offers link-local and virtual-bridge candidates that outrank the real NIC
+	// and can starve the working pair before ICE gives up. See ice.go.
+	se := newSettingEngine(cfg, logf)
+	api := webrtc.NewAPI(webrtc.WithMediaEngine(m), webrtc.WithSettingEngine(se))
 	a := &Agent{
 		cfg:        cfg,
 		ffmpegPath: ffmpegPath,
@@ -231,7 +235,20 @@ func (a *Agent) handleOfferRequest(msg signalMsg) {
 	}
 
 	// --- ICE trickle: relay local candidates to the viewer via the broker ---
+	pc.OnICEConnectionStateChange(func(st webrtc.ICEConnectionState) {
+		logf("session %s: ice state %s", sessionID, st)
+		if st == webrtc.ICEConnectionStateConnected {
+			if cp, err := pc.SCTP().Transport().ICETransport().GetSelectedCandidatePair(); err == nil && cp != nil {
+				logf("session %s: selected pair local=%s:%d (%s) remote=%s:%d (%s)",
+					sessionID, cp.Local.Address, cp.Local.Port, cp.Local.Typ,
+					cp.Remote.Address, cp.Remote.Port, cp.Remote.Typ)
+			}
+		}
+	})
 	pc.OnICECandidate(func(c *webrtc.ICECandidate) {
+		if c != nil {
+			logf("session %s: local candidate %s %s:%d", sessionID, c.Typ, c.Address, c.Port)
+		}
 		if c == nil {
 			return // end of candidates
 		}
