@@ -10,6 +10,18 @@ channel tracks `origin/main`. See [docs/UPDATER-DESIGN.md](docs/UPDATER-DESIGN.m
 
 ### Added
 
+### Changed
+
+### Fixed
+
+## [0.17.0] - 2026-12-08
+
+Remote desktop becomes provisionable in one command, and actually connects.
+
+`asmltr device rd-install` builds, delivers, configures, schedules, enrolls and verifies a Windows host agent, with its own firewall rules instead of an interactive prompt. Sessions that previously failed at exactly 30 seconds now connect: the agent was handing Pion every network interface it had, including link-local and virtual-bridge addresses that outrank reflexive candidates and starved the working pair. And the Fleet view no longer reports a live host as offline two minutes after it comes up.
+
+### Added
+
 - **The Android notification reader no longer talks over you** (mobile app 0.9.0). It asks whether the
   ear is actually free before reading a synopsis: a live call (cellular or VoIP), Do Not Disturb, a
   navigation prompt, an alarm or another assistant all mean "not now". Music and podcasts are the
