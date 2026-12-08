@@ -10,6 +10,18 @@ channel tracks `origin/main`. See [docs/UPDATER-DESIGN.md](docs/UPDATER-DESIGN.m
 
 ### Added
 
+### Changed
+
+### Fixed
+
+## [0.18.0] - 2026-12-08
+
+Remote desktop, rebuilt on Pangolin and actually working.
+
+WebRTC is gone. The host agent serves the player, H.264 video and AAC audio itself, published as a Pangolin mesh site resource and never on a public hostname - a viewer must be on the Pangolin network. System audio is captured natively through WASAPI loopback, so nothing is installed on the host. Provisioning is one command.
+
+### Added
+
 - **Remote desktop is mesh-only, with system audio, and provisioned in one command.** The agent
   serves the player page, the H.264 video and the AAC audio itself on `127.0.0.1`, published as a
   Pangolin **site resource** — never a public hostname. A viewer must be on the Pangolin network,

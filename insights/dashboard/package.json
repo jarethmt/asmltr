@@ -1,7 +1,7 @@
 {
   "name": "asmltr-insights-dashboard",
   "private": true,
-  "version": "0.17.0",
+  "version": "0.18.0",
   "type": "module",
   "description": "Read-only Vue 3 observability dashboard for the asmltr collector",
   "engines": {
