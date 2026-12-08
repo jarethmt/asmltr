@@ -245,29 +245,20 @@ async function start(ctx) {
         return res.json({ ok: true, session_id: sessionId, control: wantControl && g.control });
       }
       if (type === 'sdp' || type === 'ice') {
-        const s = sessions.get(String(b.session_id || ''));
-        if (!s) return res.status(404).json({ ok: false, error: 'unknown session' });
-        // Relay to the OTHER peer of this session only. Direction is decided by the sender's declared
-        // `role` ('host' | 'viewer') — NOT by trust identity, because a host agent and the owner's phone
-        // legitimately share ONE identity ('owner'), which made identity-based direction misroute. role is
-        // authoritative; it can't escalate anything (both peers are inside one already-authorized session).
-        const role = String(b.role || '');
-        let target = null; // 'viewer' | 'host'  (the OTHER peer)
-        if (role === 'host') target = 'viewer';
-        else if (role === 'viewer') target = 'host';
-        else {
-          // Fallback for a role-less sender: infer only when identities are unambiguous.
-          const hostIdent = hosts.get(s.host_id) && hosts.get(s.host_id).identity;
-          const viewerIdent = viewers.get(s.client_id) && viewers.get(s.client_id).identity;
-          if (hostIdent && viewerIdent && hostIdent !== viewerIdent) {
-            target = who.identity === hostIdent ? 'viewer' : 'host';
-          } else {
-            return res.status(400).json({ ok: false, error: "sdp/ice requires role: 'host' | 'viewer'" });
-          }
-        }
-        const frame = { type, session_id: b.session_id, sdp: b.sdp, candidate: b.candidate };
-        const delivered = target === 'viewer' ? push(viewers, s.client_id, frame) : push(hosts, s.host_id, frame);
-        return res.json({ ok: delivered });
+        // GONE. Remote desktop no longer uses WebRTC: the host agent serves an HTTP fMP4
+        // stream published as a mesh site resource, so there is no session to negotiate and
+        // nothing to relay. Peer-to-peer was abandoned because it could not work in the real
+        // deployment (host and viewer on different /24s behind one public IP, no hairpin) and
+        // because a Pangolin client is outbound-only, so the mesh could not rescue it either.
+        // See docs/REMOTE-DESKTOP.md.
+        //
+        // Answering 410 rather than deleting the route: an old viewer gets a diagnosis instead
+        // of a silent 404, which is exactly what made the original failures so hard to read.
+        return res.status(410).json({
+          ok: false,
+          error: 'WebRTC signaling has been removed — this host streams over HTTP on the mesh',
+          hint: 'update the viewer; open the host from the Fleet view',
+        });
       }
       if (type === 'bye') {
         const s = sessions.get(String(b.session_id || ''));
