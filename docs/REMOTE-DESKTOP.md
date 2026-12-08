@@ -5,9 +5,30 @@ any asmltr client (mobile app, TV app, dashboard), **drive** the host's mouse/ke
 client, let the assistant tap a stream and paint overlays on it, and route any source to any configured
 sink. Think "an advanced VNC that the assistant can annotate and re-project."
 
-**Non-negotiable:** asmltr owns the whole transport. It must NOT depend on any external overlay
-(Pangolin, Tailscale, a corporate VPN). The client ships its own networking — every peer dials OUT to
-the asmltr server, which provides signaling **and** its own STUN/TURN. No inbound ports on any host.
+**Transport: Pangolin.** This reversed in December 2026, and the reason is worth recording because
+the original decision was defensible and still wrong.
+
+The design began as peer-to-peer WebRTC with asmltr's own signaling and STUN, on the principle that
+asmltr should own its whole transport and depend on no external overlay. That held while Pangolin was
+not part of the picture. It is now part of fleet provisioning, and the P2P approach had failed in the
+only deployment that mattered:
+
+- The host sat on `192.168.2.0/24` and the viewer's phone on `192.168.0.0/24` behind ONE public IP.
+  Host-to-host candidate pairs cannot cross the segments, and reflexive-to-reflexive required the
+  router to hairpin, which it did not. ICE sat in `checking` for thirty seconds and failed, with
+  perfectly healthy signaling, every single time.
+- Putting both peers on the mesh was not a rescue: a Pangolin Android client is **outbound-only**
+  and nothing can reach it inbound, and the Windows `olm` client is a hard singleton already
+  committed to a different mesh.
+
+Pangolin's model is **sites expose resources, clients consume them** — and a resource with a public
+hostname is reachable from anywhere with **no VPN on the viewer at all**, including on cellular. So
+the agent stopped trying to be a peer and became a plain origin server on `127.0.0.1`; Pangolin owns
+transport, TLS and authentication. There is no ICE, no STUN, no TURN and no NAT traversal left to
+fail, and the whole class of problem is deleted rather than worked around.
+
+The cost is one relay hop instead of a direct path. For a remote desktop that is the right trade: it
+is the difference between "works every time" and "works if your router hairpins".
 
 ## Components
 

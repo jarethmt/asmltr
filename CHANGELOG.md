@@ -10,6 +10,18 @@ channel tracks `origin/main`. See [docs/UPDATER-DESIGN.md](docs/UPDATER-DESIGN.m
 
 ### Added
 
+- **Remote desktop now streams over HTTP behind a Pangolin resource, and WebRTC is gone.** The
+  agent serves fragmented MP4 on `127.0.0.1` (`/stream.mp4`, `/input`, `/health`) and Pangolin
+  proxies it, so a viewer needs no VPN and there is no ICE, STUN, TURN or NAT traversal left to
+  fail. Peer-to-peer could not work in the real deployment: host and viewer were on different
+  /24s behind one public IP, so no candidate pair existed, and putting both on the mesh was
+  impossible because a Pangolin Android client is outbound-only and Windows `olm` is a singleton
+  bound to another mesh. ffmpeg starts on the first viewer and stops when the last one leaves —
+  an idle laptop should not encode its own screen forever. The agent now has **no third-party Go
+  dependencies at all** (Pion removed). `docs/REMOTE-DESKTOP.md` records why the original
+  "asmltr owns the whole transport" principle was reversed.
+
+
 ### Changed
 
 ### Fixed

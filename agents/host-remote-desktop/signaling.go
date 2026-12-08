@@ -72,21 +72,8 @@ func (s *Signaling) post(ctx context.Context, payload map[string]any) error {
 
 // sendSDP relays a local description (offer/answer) to the other peer via the broker. role:"host" is
 // REQUIRED by the broker: host and viewer share the same trust identity ("owner"), so the broker
-// cannot infer relay direction from identity and needs the explicit role (omitting it errors 400).
-func (s *Signaling) sendSDP(ctx context.Context, sessionID string, sdp any) error {
-	return s.post(ctx, map[string]any{"type": "sdp", "session_id": sessionID, "role": "host", "sdp": sdp})
-}
 
 // sendICE relays a local ICE candidate to the other peer via the broker. role:"host" is required
-// (see sendSDP).
-func (s *Signaling) sendICE(ctx context.Context, sessionID string, candidate any) error {
-	return s.post(ctx, map[string]any{"type": "ice", "session_id": sessionID, "role": "host", "candidate": candidate})
-}
-
-// sendBye asks the broker to tear a session down on both peers.
-func (s *Signaling) sendBye(ctx context.Context, sessionID, reason string) error {
-	return s.post(ctx, map[string]any{"type": "bye", "session_id": sessionID, "reason": reason})
-}
 
 // streamURL builds the SSE GET URL registering this machine as a host with its advertised caps.
 func (s *Signaling) streamURL() string {

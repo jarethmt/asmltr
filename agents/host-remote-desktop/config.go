@@ -32,6 +32,9 @@ type Config struct {
 	AudioDevice    string `json:"audio_device"`    // dshow device name for loopback, e.g. "virtual-audio-capturer"
 	AudioBitrate   string `json:"audio_bitrate"`   // e.g. "96k"
 
+	// Local HTTP transport (Pangolin proxies this; it binds 127.0.0.1 only)
+	HTTPPort int `json:"http_port"` // local port serving /stream.mp4, /input, /health
+
 	// Local paths
 	AppDir     string `json:"app_dir"`     // working/drop dir (ffmpeg extracted here); default: dir of the exe
 	FFmpegPath string `json:"ffmpeg_path"` // explicit ffmpeg path; empty = auto (embedded → app dir → PATH)
@@ -53,6 +56,7 @@ func defaultConfig() Config {
 		AudioBitrate:   "96k",
 		Control:        false,
 		Audio:          false,
+		HTTPPort:       7682,
 	}
 }
 
@@ -91,6 +95,7 @@ func LoadConfig(args []string) (Config, error) {
 		fBackend = fs.String("capture", "", "capture backend: ddagrab|gdigrab")
 		fFps     = fs.Int("fps", 0, "capture framerate")
 		fVbr     = fs.String("vbitrate", "", "video bitrate, e.g. 8M")
+		fPort    = fs.Int("http-port", 0, "local HTTP port for the stream (default 7682)")
 		fADev    = fs.String("audio-device", "", "dshow loopback device name")
 		fAppDir  = fs.String("app-dir", "", "working dir (ffmpeg extracted here)")
 		fFFmpeg  = fs.String("ffmpeg", "", "explicit ffmpeg path")
@@ -188,6 +193,9 @@ func LoadConfig(args []string) (Config, error) {
 	}
 	if *fFps != 0 {
 		cfg.Framerate = *fFps
+	}
+	if *fPort != 0 {
+		cfg.HTTPPort = *fPort
 	}
 	if *fVbr != "" {
 		cfg.VideoBitrate = *fVbr
