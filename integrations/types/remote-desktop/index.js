@@ -37,6 +37,7 @@ const meta = {
       bind_host: { type: 'string', title: 'Bind address', default: '127.0.0.1' },
       keys_file: { type: 'string', title: 'Peer tokens file (gitignored: token → trust identity)', default: '' },
       require_token: { type: 'boolean', title: 'Require a peer token', default: true },
+      liveness_interval_ms: { type: 'integer', title: 'Re-assert connected hosts as live (ms; 0 = off)', default: 45000 },
       // NAT traversal: STUN is always on (own service preferred; public fallback list). TURN is an
       // explicit last-resort for symmetric-NAT-on-both-ends only; OFF by default = direct-or-nothing.
       stun_urls: { type: 'array', title: 'STUN urls', items: { type: 'string' },
@@ -195,7 +196,7 @@ async function start(ctx) {
       const id = String(req.query.host_id || who.identity);
       const prev = hosts.get(id); if (prev && prev.res !== res) { try { prev.res.end(); } catch (_) {} }
       const caps = { video: true, audio: req.query.audio === '1', control: req.query.control === '1' };
-      hosts.set(id, { res, name: String(req.query.name || id), identity: who.identity, device_id: who.device_id || null, caps, since: Date.now() });
+      hosts.set(id, { res, name: String(req.query.name || id), identity: who.identity, device_id: who.device_id || null, caps, since: Date.now(), token: req.query.token || '' });
       res.write(`data: ${JSON.stringify({ type: 'ready', host_id: id })}\n\n`);
       ctx.emit({ surface: 'assistant-native', event_type: 'control', session_id: `rd:host:${id}`, identity: who.identity, payload: { action: 'host-online', host_id: id } });
       req.on('close', () => { if (hosts.get(id) && hosts.get(id).res === res) hosts.delete(id); });
@@ -400,7 +401,46 @@ async function start(ctx) {
   app.get('/rd/health', (_req, res) => res.json({ ok: true, hosts: hosts.size, viewers: viewers.size, sessions: sessions.size }));
 
   const server = app.listen(PORT, BIND, () => ctx.log(`remote-desktop signaling broker on ${BIND}:${PORT}`));
-  return { async stop() { try { server.close(); } catch (_) {} } };
+  // --- liveness: re-assert connected hosts against the registry --------------------------
+  //
+  // A host agent holds ONE long-lived SSE stream. `last_seen_at` is stamped by
+  // /v2/devices/auth (core stamps the transport on every successful auth), and auth results
+  // are cached here for AUTH_TTL_MS — so after the initial connect nothing ever
+  // re-authenticates, nothing re-stamps, and the Fleet view flips the host to offline two
+  // minutes after it came up and leaves it there. The host is fine; the display lies.
+  //
+  // A display that reports a live host as down is as corrosive as one that reports a dead
+  // host as up: it trains you to disbelieve it. So re-assert each connected host on a timer.
+  //
+  // Reusing /v2/devices/auth rather than adding a dedicated heartbeat route is deliberate:
+  // it needs no core restart, and it is a STRONGER check than a ping — a credential revoked
+  // while a stream is open now takes effect within one interval instead of never, because a
+  // failed re-auth tears the stream down.
+  const livenessMs = Number(cfg.liveness_interval_ms ?? 45000);
+  let livenessTimer = null;
+  if (livenessMs > 0) {
+    livenessTimer = setInterval(async () => {
+      for (const [id, h] of [...hosts.entries()]) {
+        if (!h.token) continue; // legacy keys.json peer: no device row to stamp
+        try {
+          const d = await ctx.core.deviceAuth(h.token, 'rd');
+          if (!d || !d.ok) {
+            ctx.log(`host ${id} failed re-authentication (credential revoked?) — dropping the stream`);
+            authCache.delete(h.token);
+            try { h.res.end(); } catch (_) {}
+            hosts.delete(id);
+          }
+        } catch (e) {
+          // Core unreachable is NOT evidence the host is gone. Leave it connected and
+          // let the next tick decide; dropping sessions on a core blip would be worse.
+          ctx.log(`liveness check for ${id} deferred: ${e.message}`);
+        }
+      }
+    }, livenessMs);
+    if (livenessTimer.unref) livenessTimer.unref();
+  }
+
+  return { async stop() { if (livenessTimer) clearInterval(livenessTimer); try { server.close(); } catch (_) {} } };
 }
 
 module.exports = { meta, start };
